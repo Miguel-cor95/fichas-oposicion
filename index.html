@@ -1166,10 +1166,15 @@ function startSession(s) {
 function startPractica() {
   const cfg = UI.practica;
   let pool = practicePool(cfg);
-  if (cfg.orden === 'aleatorio') pool = frescas(pool);
-  else { const ord = new Map(LIB.banks.map((b, i) => [b.prefix, i])); pool.sort((a, b) => ord.get(a.bank) - ord.get(b.bank) || collator.compare(a.id, b.id)); }
   const n = cfg.n > 0 ? Math.min(cfg.n, pool.length) : pool.length;
   if (!n) return toast('!', 'No hay preguntas', 'Elige al menos un tema con preguntas');
+  // En los dos órdenes, primero lo no respondido y luego lo respondido hace más tiempo (ver «frescas»).
+  // «Por examen» sigue el orden de los bancos, así que cada tanda continúa donde lo dejaste.
+  if (cfg.orden === 'aleatorio') pool = elegirFrescas(pool, n);
+  else {
+    const ord = new Map(LIB.banks.map((b, i) => [b.prefix, i])), porExamen = (a, b) => ord.get(a.bank) - ord.get(b.bank) || collator.compare(a.id, b.id);
+    pool = pool.sort(porExamen).sort((a, b) => vistaEn(a.id) - vistaEn(b.id)).slice(0, n).sort(porExamen);
+  }
   const temas = [...new Set(pool.slice(0, n).map(q => q.fuera ? 'FdT' : q.tema))].sort((a, b) => temaOrden(a) - temaOrden(b));
   startSession(newSession({kind: 'practica', title: 'Práctica · ' + (temas.length > 4 ? `${temas.length} temas` : temas.join(', ')), immediate: cfg.inmediata,
     parts: [{key: 'p', title: 'Práctica', valor: 1, items: pool.slice(0, n).map(q => q.id)}]}));
@@ -1184,6 +1189,8 @@ function startRepaso(kind) {
    después, las que respondiste hace más tiempo. Solo vuelve a salir una pregunta cuando ya has visto todas las demás. */
 const vistaEn = id => P.q[id]?.last || 0;
 const frescas = qs => shuffle(qs).sort((a, b) => vistaEn(a.id) - vistaEn(b.id));
+// Las n más frescas, mezcladas: así, cuando vuelven a salir, no lo hacen en el mismo orden en que las respondiste
+const elegirFrescas = (qs, n) => shuffle(frescas(qs).slice(0, n));
 function startSimulacro(oficial) {
   const plan = simPlan();
   if (oficial && !plan.oficial) return;
@@ -1432,7 +1439,7 @@ VIEWS.practicar = () => {
     <div class="field"><input type="number" min="1" max="999" value="${cfg.n || ''}" placeholder="Todas" data-change="nPractica" aria-label="Número de preguntas">
       ${[10, 20, 40].map(n => `<button class="chip" data-act="nPractica" data-v="${n}" aria-pressed="${cfg.n === n}">${n}</button>`).join('')}<button class="chip" data-act="nPractica" data-v="0" aria-pressed="${!cfg.n}">Todas</button></div>
     <div class="field"><button class="chip" data-act="orden" data-v="aleatorio" aria-pressed="${cfg.orden === 'aleatorio'}">Aleatorio</button><button class="chip" data-act="orden" data-v="examen" aria-pressed="${cfg.orden === 'examen'}">Por examen</button></div>
-    ${cfg.orden === 'aleatorio' ? '<p class="small">En aleatorio salen primero las que nunca has respondido y luego las que respondiste hace más tiempo, para que no se repitan entre tandas.</p>' : ''}
+    <p class="small">${cfg.orden === 'aleatorio' ? 'Salen primero las que nunca has respondido, mezcladas, y luego las que respondiste hace más tiempo' : 'Sigue el orden de los exámenes y continúa donde lo dejaste: primero las que nunca has respondido y luego las que respondiste hace más tiempo'}, para que no se repitan entre tandas.</p>
     <h2>Opciones</h2>
     ${switchHTML('inmediata', cfg.inmediata, 'Corrección inmediata', 'Desactívala para practicar en modo examen: corriges todo al entregar')}
     ${switchHTML('supPractica', cfg.supuestos, 'Incluir preguntas de supuestos', 'Con su enunciado arriba')}
@@ -1808,7 +1815,7 @@ const ACT = {
   pick: () => $('#fileInput').click(),
   repasoDue: () => startRepaso('due'),
   repasoAll: () => startRepaso('all'),
-  rapida: () => { const pool = shuffle(practicePool({...UI.practica, temas: [...TEMAS], sinBancos: []})).slice(0, 20); if (pool.length) startSession(newSession({kind: 'practica', title: 'Práctica rápida', immediate: true, parts: [{key: 'p', title: 'Práctica', valor: 1, items: pool.map(q => q.id)}]})); },
+  rapida: () => { const pool = elegirFrescas(practicePool({...UI.practica, temas: [...TEMAS], sinBancos: []}), 20); if (pool.length) startSession(newSession({kind: 'practica', title: 'Práctica rápida', immediate: true, parts: [{key: 'p', title: 'Práctica', valor: 1, items: pool.map(q => q.id)}]})); },
   tema: el => { const t = el.dataset.t, s = new Set(UI.practica.temas); s.has(t) ? s.delete(t) : s.add(t); UI.practica.temas = [...s]; saveUI(); render(); },
   temasSet: el => {
     const v = el.dataset.v, st = temaStats();
