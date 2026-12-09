@@ -1166,7 +1166,7 @@ function startSession(s) {
 function startPractica() {
   const cfg = UI.practica;
   let pool = practicePool(cfg);
-  if (cfg.orden === 'aleatorio') pool = shuffle(pool);
+  if (cfg.orden === 'aleatorio') pool = frescas(pool);
   else { const ord = new Map(LIB.banks.map((b, i) => [b.prefix, i])); pool.sort((a, b) => ord.get(a.bank) - ord.get(b.bank) || collator.compare(a.id, b.id)); }
   const n = cfg.n > 0 ? Math.min(cfg.n, pool.length) : pool.length;
   if (!n) return toast('!', 'No hay preguntas', 'Elige al menos un tema con preguntas');
@@ -1180,12 +1180,19 @@ function startRepaso(kind) {
   startSession(newSession({kind: 'repaso', title: kind === 'due' ? 'Repaso · más de 3 días' : 'Repaso · mis fallos', immediate: UI.repaso.inmediata,
     parts: [{key: 'p', title: 'Repaso', valor: 1, items: ids}]}));
 }
+/* Para que no se repitan entre tandas: primero las preguntas que nunca has respondido, en orden aleatorio;
+   después, las que respondiste hace más tiempo. Solo vuelve a salir una pregunta cuando ya has visto todas las demás. */
+const vistaEn = id => P.q[id]?.last || 0;
+const frescas = qs => shuffle(qs).sort((a, b) => vistaEn(a.id) - vistaEn(b.id));
 function startSimulacro(oficial) {
   const plan = simPlan();
   if (oficial && !plan.oficial) return;
-  const pick = (arr, n) => shuffle(arr).slice(0, n).sort(byExamOrder);
+  const pick = (arr, n) => frescas(arr).slice(0, n).sort(byExamOrder);
   const p1 = [...pick(plan.comun, 40), ...pick(plan.esp, 40)].map(q => q.id);
-  const candidatos = shuffle(plan.llenos.length >= 2 ? plan.llenos : plan.sups).sort((a, b) => Math.min(b.qs.length, 10) - Math.min(a.qs.length, 10));
+  // Supuestos: los completos primero y, entre ellos, los que hiciste hace más tiempo (o nunca)
+  const supVisto = s => Math.max(0, ...s.qs.slice(0, 10).map(q => vistaEn(q.id)));
+  const candidatos = shuffle(plan.llenos.length >= 2 ? plan.llenos : plan.sups)
+    .sort((a, b) => Math.min(b.qs.length, 10) - Math.min(a.qs.length, 10) || supVisto(a) - supVisto(b));
   const p2 = candidatos.slice(0, 2).flatMap(s => s.qs.slice(0, 10).map(q => q.id));
   if (!p1.length && !p2.length) return;
   const parts = [];
@@ -1425,6 +1432,7 @@ VIEWS.practicar = () => {
     <div class="field"><input type="number" min="1" max="999" value="${cfg.n || ''}" placeholder="Todas" data-change="nPractica" aria-label="Número de preguntas">
       ${[10, 20, 40].map(n => `<button class="chip" data-act="nPractica" data-v="${n}" aria-pressed="${cfg.n === n}">${n}</button>`).join('')}<button class="chip" data-act="nPractica" data-v="0" aria-pressed="${!cfg.n}">Todas</button></div>
     <div class="field"><button class="chip" data-act="orden" data-v="aleatorio" aria-pressed="${cfg.orden === 'aleatorio'}">Aleatorio</button><button class="chip" data-act="orden" data-v="examen" aria-pressed="${cfg.orden === 'examen'}">Por examen</button></div>
+    ${cfg.orden === 'aleatorio' ? '<p class="small">En aleatorio salen primero las que nunca has respondido y luego las que respondiste hace más tiempo, para que no se repitan entre tandas.</p>' : ''}
     <h2>Opciones</h2>
     ${switchHTML('inmediata', cfg.inmediata, 'Corrección inmediata', 'Desactívala para practicar en modo examen: corriges todo al entregar')}
     ${switchHTML('supPractica', cfg.supuestos, 'Incluir preguntas de supuestos', 'Con su enunciado arriba')}
@@ -1447,6 +1455,7 @@ VIEWS.simulacro = () => {
     <h2>Preguntas disponibles</h2>
     <div class="card need"><span>Comunes</span>${v(plan.comun.length, 40)}<span>Específicas</span>${v(plan.esp.length, 40)}<span>Supuestos completos (10 preguntas)</span>${v(plan.llenos.length, 2)}</div>
     <p class="small">Supuestos con enunciado: ${supTxt}.</p>
+    <p class="small">Entre simulacros no se repiten preguntas: primero salen las que nunca has respondido y, cuando ya las has visto todas, las que respondiste hace más tiempo. Lo mismo con los supuestos.</p>
     <h2>Qué preguntas entran</h2>${filtersHTML()}
     <div class="actions" style="margin-top:22px">
     ${plan.oficial ? `<button class="btn big primary" data-act="simOficial">Empezar el simulacro oficial</button><span class="small">150 minutos en total. El reloj corre aunque salgas.</span>`
